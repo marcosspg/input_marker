@@ -41,6 +41,18 @@
       return;
     }
 
+    if (message?.type === "GET_MARKERS_VISIBILITY") {
+      sendResponse({ ok: true, visible: markersVisible });
+      return;
+    }
+
+    if (message?.type === "TOGGLE_MARKERS_VISIBILITY") {
+      setMarkersVisibility(!markersVisible)
+        .then((visible) => sendResponse({ ok: true, visible }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+
     if (message?.type === "DELETE_MARKER") {
       deleteMarker(message.markerId)
         .then((ok) => sendResponse({ ok }))
@@ -390,7 +402,6 @@
       </div>
 
       <div class="im-actions">
-        <button class="im-btn" data-action="toggle-visibility" type="button"></button>
         <button class="im-btn" data-action="cancel" type="button">Cancelar</button>
         <button class="im-btn im-btn-primary" data-action="confirm" type="button">Confirmar</button>
       </div>
@@ -400,22 +411,13 @@
     document.documentElement.appendChild(backdrop);
 
     const textInput = modal.querySelector("#im-text");
-    const toggleBtn = modal.querySelector('[data-action="toggle-visibility"]');
     const cancelBtn = modal.querySelector('[data-action="cancel"]');
     const confirmBtn = modal.querySelector('[data-action="confirm"]');
 
-    refreshToggleText(toggleBtn);
     textInput.focus();
 
     cancelBtn.addEventListener("click", () => {
       backdrop.remove();
-    });
-
-    toggleBtn.addEventListener("click", async () => {
-      markersVisible = !markersVisible;
-      await chrome.storage.local.set({ [VISIBLE_KEY]: markersVisible });
-      refreshToggleText(toggleBtn);
-      updateOverlaysVisibility();
     });
 
     confirmBtn.addEventListener("click", async () => {
@@ -434,8 +436,11 @@
     });
   }
 
-  function refreshToggleText(button) {
-    button.textContent = markersVisible ? "Ocultar marcadores" : "Mostrar marcadores";
+  async function setMarkersVisibility(visible) {
+    markersVisible = Boolean(visible);
+    await chrome.storage.local.set({ [VISIBLE_KEY]: markersVisible });
+    updateOverlaysVisibility();
+    return markersVisible;
   }
 
   function buildMarker(element, config) {

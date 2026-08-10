@@ -1,4 +1,5 @@
 const selectElementBtn = document.getElementById("selectElementBtn");
+const toggleMarkersBtn = document.getElementById("toggleMarkersBtn");
 const listMarkersBtn = document.getElementById("listMarkersBtn");
 const statusEl = document.getElementById("status");
 const markersDialog = document.getElementById("markersDialog");
@@ -28,6 +29,32 @@ function sendMessageToTab(tabId, payload) {
   });
 }
 
+function updateToggleButton(isVisible) {
+  toggleMarkersBtn.textContent = isVisible
+    ? "Ocultar marcadores de la página"
+    : "Mostrar marcadores de la página";
+}
+
+async function syncToggleState() {
+  try {
+    const tab = await getActiveTab();
+    if (!tab?.id) {
+      setStatus("No se encontró una pestaña activa.", true);
+      return;
+    }
+
+    const response = await sendMessageToTab(tab.id, { type: "GET_MARKERS_VISIBILITY" });
+    if (!response?.ok) {
+      setStatus("No se pudo consultar la visibilidad.", true);
+      return;
+    }
+
+    updateToggleButton(response.visible !== false);
+  } catch (error) {
+    setStatus("No se pudo comunicar con la página actual.", true);
+  }
+}
+
 selectElementBtn.addEventListener("click", async () => {
   try {
     const tab = await getActiveTab();
@@ -44,6 +71,27 @@ selectElementBtn.addEventListener("click", async () => {
     }
 
     setStatus("No se pudo activar el modo selección.", true);
+  } catch (error) {
+    setStatus("No se pudo comunicar con la página actual.", true);
+  }
+});
+
+toggleMarkersBtn.addEventListener("click", async () => {
+  try {
+    const tab = await getActiveTab();
+    if (!tab?.id) {
+      setStatus("No se encontró una pestaña activa.", true);
+      return;
+    }
+
+    const response = await sendMessageToTab(tab.id, { type: "TOGGLE_MARKERS_VISIBILITY" });
+    if (!response?.ok) {
+      setStatus("No se pudo cambiar la visibilidad.", true);
+      return;
+    }
+
+    updateToggleButton(response.visible !== false);
+    setStatus(response.visible ? "Marcadores visibles." : "Marcadores ocultos.");
   } catch (error) {
     setStatus("No se pudo comunicar con la página actual.", true);
   }
@@ -130,3 +178,5 @@ listMarkersBtn.addEventListener("click", async () => {
     setStatus("No se pudo comunicar con la página actual.", true);
   }
 });
+
+syncToggleState();
