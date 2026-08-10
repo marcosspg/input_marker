@@ -1,567 +1,744 @@
-// Array para almacenar los contenedores
-let containers = [];
-let markersVisible = true;
+(() => {
+  const STORAGE_KEY = "markersByPage";
+  const VISIBLE_KEY = "markersVisible";
+  const ALLOWED_SELECTOR = "input, button, div, a";
+  const HOVER_CLASS = "im-hover-highlight";
+  const OVERLAY_ROOT_ID = "im-overlay-root";
+  const PAGE_URL = `${location.origin}${location.pathname}${location.search}`;
 
-// Cargar contenedores desde el almacenamiento
-function loadContainers() {
-  chrome.storage.local.get(['inputMarkers', 'markersVisible'], function(result) {
-    if (result.inputMarkers) {
-      containers = result.inputMarkers;
+  const MARKER_COLORS = {
+    verde: "#16a34a",
+    rojo: "#dc2626",
+    amarillo: "#eab308"
+  };
+
+  let selectionMode = false;
+  let hoveredElement = null;
+  let selectedElement = null;
+  let activeSelectionOutline = null;
+  let markersVisible = true;
+
+  const overlays = new Map();
+  const overlayHoverBindings = new Map();
+  let pageMarkers = [];
+
+  injectStyles();
+
+  init().catch(() => {
+    // Se ignora para evitar romper la página ante errores de inicialización.
+  });
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "START_SELECTION_MODE") {
+      startSelectionMode();
+      sendResponse({ ok: true });
+      return;
     }
-    if (result.markersVisible !== undefined) {
-      markersVisible = result.markersVisible;
+
+    if (message?.type === "GET_PAGE_MARKERS") {
+      sendResponse({ ok: true, markers: pageMarkers.slice() });
+      return;
     }
-    applyContainers();
-  });
-}
 
-// Guardar contenedores en el almacenamiento
-function saveContainers() {
-  chrome.storage.local.set({inputMarkers: containers, markersVisible: markersVisible}, function() {
-    console.log('Contenedores guardados');
-  });
-}
-
-// Aplicar contenedores a los inputs
-function applyContainers() {
-  // Limpiar contenedores existentes
-  document.querySelectorAll('.input-marker-container').forEach(el => el.remove());
-  
-  if (!markersVisible) {
-    return;
-  }
-  
-  containers.forEach(container => {
-    const input = document.querySelector(`input[id="${container.inputId}"], input[class*="${container.inputId}"], button[id="${container.inputId}"], button[class*="${container.inputId}"], a[id="${container.inputId}"], a[class*="${container.inputId}"]`);
-    if (input) {
-      createContainer(input, container);
+    if (message?.type === "DELETE_MARKER") {
+      deleteMarker(message.markerId)
+        .then((ok) => sendResponse({ ok }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
     }
   });
-}
 
-// Crear contenedor para un input
-function createContainer(input, containerData) {
-  // Crear contenedor
-  const container = document.createElement('div');
-  container.className = 'input-marker-container';
-  container.style.position = 'fixed';
-  container.style.display = 'contents';
-  container.style.width = '100%';
-  container.style.zIndex = '9999';
-  
-  // Crear borde tipo bocadillo de cómic
-  const borderElement = document.createElement('div');
-  borderElement.style.position = 'absolute';
-  borderElement.style.top = '-5px';
-  borderElement.style.left = '-5px';
-  borderElement.style.right = '-5px';
-  borderElement.style.bottom = '-5px';
-  borderElement.style.border = `3px solid ${containerData.color}`;
-  borderElement.style.borderRadius = '15px';
-  borderElement.style.pointerEvents = 'none';
-  borderElement.style.zIndex = '10';
-  borderElement.style.width = 'calc(100% + 10px)';
-  borderElement.style.marginLeft = '-5px';
-  
-  // Crear texto en el borde
-  const textElement = document.createElement('div');
-  textElement.textContent = containerData.text;
-  textElement.style.position = 'absolute';
-  textElement.style.left = '50%';
-  textElement.style.transform = 'translateX(-50%)';
-  textElement.style.backgroundColor = containerData.color;
-  textElement.style.color = 'white';
-  textElement.style.fontWeight = 'bold';
-  textElement.style.padding = '2px 8px';
-  textElement.style.borderRadius = '10px';
-  textElement.style.fontSize = '12px';
-  textElement.style.whiteSpace = 'nowrap';
-  textElement.style.zIndex = '11';
-  textElement.style.cursor = 'default';
-  
-  // Determinar posición del texto (arriba o abajo según la posición del input)
-  const rect = input.getBoundingClientRect();
-  const windowHeight = window.innerHeight;
-  
-  if (rect.top < windowHeight / 2) {
-    // Input por encima de la mitad: texto abajo
-    textElement.style.top = 'calc(100% + 5px)';
-  } else {
-    // Input por debajo de la mitad: texto arriba
-    textElement.style.bottom = 'calc(100% + 5px)';
-  }
-  
-  // Crear botón de cierre
-  const closeBtn = document.createElement('button');
-  closeBtn.innerHTML = '×';
-  closeBtn.style.position = 'absolute';
-  closeBtn.style.top = '-10px';
-  closeBtn.style.right = '-10px';
-  closeBtn.style.width = '20px';
-  closeBtn.style.height = '20px';
-  closeBtn.style.background = 'white';
-  closeBtn.style.border = '1px solid #ccc';
-  closeBtn.style.borderRadius = '50%';
-  closeBtn.style.cursor = 'pointer';
-  closeBtn.style.zIndex = '12';
-  closeBtn.style.display = 'flex';
-  closeBtn.style.fontSize = '14px';
-  closeBtn.style.fontWeight = 'bold';
-  closeBtn.style.padding = '0';
-  closeBtn.style.justifyContent = 'center';
-  closeBtn.style.alignItems = 'center';
-  
-  // Añadir evento de cierre
-  closeBtn.addEventListener('click', function(e) {
-    e.stopPropagation();
-    removeContainer(containerData.inputId, containerData.text);
-  });
-  
-  // Añadir elementos al contenedor
-  container.appendChild(borderElement);
-  container.appendChild(textElement);
-  container.appendChild(closeBtn);
-  
-  // Insertar el contenedor antes del input
-  input.parentNode.insertBefore(container, input);
-  
-  // Añadir el contenedor al input
-  if (input.tagName === 'INPUT' || input.tagName === 'TEXTAREA') {
-    input.style.paddingLeft = '30px';
-    input.style.paddingRight = '30px';
-  }
-}
+  window.addEventListener("scroll", refreshAllOverlays, true);
+  window.addEventListener("resize", refreshAllOverlays);
 
-// Eliminar contenedor
-function removeContainer(inputId, text) {
-  containers = containers.filter(container => 
-    !(container.inputId === inputId && container.text === text)
-  );
-  saveContainers();
-  applyContainers();
-}
-
-// Mostrar modal
-function showModal(inputElement) {
-  // Verificar si ya existe un modal
-  if (document.getElementById('input-marker-modal')) {
-    return;
+  async function init() {
+    const storage = await chrome.storage.local.get([STORAGE_KEY, VISIBLE_KEY]);
+    const markersByPage = storage[STORAGE_KEY] || {};
+    pageMarkers = markersByPage[PAGE_URL] || [];
+    markersVisible = storage[VISIBLE_KEY] !== false;
+    renderAllMarkers();
   }
-  
-  // Crear modal
-  const modal = document.createElement('div');
-  modal.id = 'input-marker-modal';
-  modal.style.position = 'fixed';
-  modal.style.top = '0';
-  modal.style.left = '0';
-  modal.style.width = '100%';
-  modal.style.height = '100%';
-  modal.style.backgroundColor = 'rgba(0,0,0,0.5)';
-  modal.style.display = 'flex';
-  modal.style.justifyContent = 'center';
-  modal.style.alignItems = 'center';
-  modal.style.zIndex = '9999';
-  
-  // Crear contenido del modal
-  const modalContent = document.createElement('div');
-  modalContent.style.backgroundColor = 'white';
-  modalContent.style.padding = '20px';
-  modalContent.style.borderRadius = '5px';
-  modalContent.style.width = '400px';
-  modalContent.style.maxWidth = '90%';
-  
-  // Título
-  const title = document.createElement('h3');
-  title.textContent = 'Input marker';
-  title.style.marginTop = '0';
-  
-  // Input de texto
-  const textInput = document.createElement('input');
-  textInput.type = 'text';
-  textInput.placeholder = 'Texto corto';
-  textInput.style.width = '100%';
-  textInput.style.padding = '8px';
-  textInput.style.margin = '10px 0';
-  textInput.style.boxSizing = 'border-box';
-  
-  // Selección de color
-  const colorOptions = document.createElement('div');
-  colorOptions.style.display = 'flex';
-  colorOptions.style.justifyContent = 'space-around';
-  colorOptions.style.margin = '10px 0';
-  
-  const colors = [
-    { name: 'green', label: 'Verde' },
-    { name: 'red', label: 'Rojo' },
-    { name: 'yellow', label: 'Amarillo' }
-  ];
-  
-  let selectedColor = null;
-  
-  colors.forEach(color => {
-    const colorOption = document.createElement('div');
-    colorOption.style.width = '50px';
-    colorOption.style.height = '50px';
-    colorOption.style.backgroundColor = color.name;
-    colorOption.style.borderRadius = '50%';
-    colorOption.style.cursor = 'pointer';
-    colorOption.style.border = '2px solid #ccc';
-    colorOption.style.margin = '5px';
-    colorOption.classList.add('color-option');
-    colorOption.title = color.label;
-    
-    colorOption.addEventListener('click', function() {
-      // Quitar selección anterior
-      document.querySelectorAll('.color-option.selected').forEach(el => {
-        el.classList.remove('selected');
-      });
-      
-      // Marcar seleccionado
-      this.classList.add('selected');
-      selectedColor = color.name;
+
+  function injectStyles() {
+    if (document.getElementById("im-styles")) {
+      return;
+    }
+
+    const style = document.createElement("style");
+    style.id = "im-styles";
+    style.textContent = `
+      .${HOVER_CLASS} {
+        outline: 3px solid #1d4ed8 !important;
+        outline-offset: 2px !important;
+        cursor: crosshair !important;
+      }
+
+      #${OVERLAY_ROOT_ID} {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 2147483646;
+      }
+
+      .im-marker-wrap {
+        position: absolute;
+        pointer-events: none;
+        box-sizing: border-box;
+      }
+
+      .im-marker-border {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border: 5px solid;
+        border-radius: 18px;
+        background: transparent;
+        box-sizing: border-box;
+        pointer-events: none;
+      }
+
+      .im-marker-delete-btn {
+        position: absolute;
+        top: -12px;
+        left: 50%;
+        width: 24px;
+        height: 24px;
+        border: 2px solid #dc2626;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #dc2626;
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateX(-50%) scale(0.9);
+        transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+        pointer-events: none;
+      }
+
+      .im-marker-wrap.im-show-delete .im-marker-delete-btn {
+        opacity: 1;
+        visibility: visible;
+        transform: translateX(-50%) scale(1);
+        pointer-events: auto;
+      }
+
+      .im-marker-delete-btn:hover {
+        background: #fee2e2;
+      }
+
+      .im-marker-label {
+        position: absolute;
+        left: 12px;
+        font-size: 12px;
+        line-height: 1.2;
+        color: #0f172a;
+        padding: 4px 10px;
+        border: 3px solid;
+        border-radius: 16px;
+        background: #ffffff;
+        max-width: 280px;
+        word-break: break-word;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+      }
+
+      .im-label-top {
+        top: -30px;
+      }
+
+      .im-label-bottom {
+        bottom: -30px;
+      }
+
+      .im-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.45);
+        z-index: 2147483647;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .im-modal {
+        width: min(420px, calc(100vw - 20px));
+        max-height: calc(100vh - 20px);
+        overflow: auto;
+        background: #ffffff;
+        color: #0f172a;
+        border-radius: 14px;
+        border: 1px solid #cbd5e1;
+        padding: 16px;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+      }
+
+      .im-modal h2 {
+        margin: 0 0 10px;
+        font-size: 18px;
+      }
+
+      .im-modal p {
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: #334155;
+      }
+
+      .im-field {
+        margin-bottom: 10px;
+      }
+
+      .im-field label {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 13px;
+      }
+
+      .im-input {
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid #94a3b8;
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 14px;
+      }
+
+      .im-radio-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        font-size: 13px;
+      }
+
+      .im-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .im-btn {
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        background: #ffffff;
+        color: #0f172a;
+        padding: 8px 12px;
+        cursor: pointer;
+      }
+
+      .im-btn-primary {
+        background: #1d4ed8;
+        border-color: #1d4ed8;
+        color: #ffffff;
+      }
+
+      .im-btn-danger {
+        border-color: #dc2626;
+        color: #dc2626;
+      }
+    `;
+
+    document.documentElement.appendChild(style);
+  }
+
+  function getOverlayRoot() {
+    let root = document.getElementById(OVERLAY_ROOT_ID);
+    if (!root) {
+      root = document.createElement("div");
+      root.id = OVERLAY_ROOT_ID;
+      document.documentElement.appendChild(root);
+    }
+    return root;
+  }
+
+  function startSelectionMode() {
+    stopSelectionMode();
+    selectionMode = true;
+    document.addEventListener("mouseover", onMouseOver, true);
+    document.addEventListener("mouseout", onMouseOut, true);
+    document.addEventListener("click", onSelectionClick, true);
+    document.addEventListener("keydown", onSelectionKeydown, true);
+  }
+
+  function stopSelectionMode() {
+    selectionMode = false;
+    if (hoveredElement) {
+      hoveredElement.classList.remove(HOVER_CLASS);
+      hoveredElement = null;
+    }
+
+    document.removeEventListener("mouseover", onMouseOver, true);
+    document.removeEventListener("mouseout", onMouseOut, true);
+    document.removeEventListener("click", onSelectionClick, true);
+    document.removeEventListener("keydown", onSelectionKeydown, true);
+  }
+
+  function onSelectionKeydown(event) {
+    if (event.key === "Escape") {
+      stopSelectionMode();
+    }
+  }
+
+  function findAllowedElement(target) {
+    if (!(target instanceof Element)) {
+      return null;
+    }
+    return target.closest(ALLOWED_SELECTOR);
+  }
+
+  function onMouseOver(event) {
+    if (!selectionMode) {
+      return;
+    }
+
+    const element = findAllowedElement(event.target);
+    if (!element || isExtensionElement(element)) {
+      return;
+    }
+
+    if (hoveredElement && hoveredElement !== element) {
+      hoveredElement.classList.remove(HOVER_CLASS);
+    }
+
+    hoveredElement = element;
+    hoveredElement.classList.add(HOVER_CLASS);
+  }
+
+  function onMouseOut(event) {
+    if (!selectionMode) {
+      return;
+    }
+
+    const from = findAllowedElement(event.target);
+    const to = findAllowedElement(event.relatedTarget);
+
+    if (from && from !== to) {
+      from.classList.remove(HOVER_CLASS);
+      if (hoveredElement === from) {
+        hoveredElement = null;
+      }
+    }
+  }
+
+  function onSelectionClick(event) {
+    if (!selectionMode) {
+      return;
+    }
+
+    const element = findAllowedElement(event.target);
+    if (!element || isExtensionElement(element)) {
+      return;
+    }
+
+    if (event.button !== 0) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    selectedElement = element;
+    stopSelectionMode();
+    openCreateMarkerModal(element);
+  }
+
+  function isExtensionElement(element) {
+    return Boolean(element.closest("#im-overlay-root, .im-modal-backdrop"));
+  }
+
+  function openCreateMarkerModal(element) {
+    const backdrop = document.createElement("div");
+    backdrop.className = "im-modal-backdrop";
+
+    const modal = document.createElement("section");
+    modal.className = "im-modal";
+    modal.innerHTML = `
+      <h2>Crear marcador</h2>
+      <p>Configura texto, color y tipo de selector para guardar el marcador.</p>
+
+      <div class="im-field">
+        <label for="im-text">Texto del marcador</label>
+        <input id="im-text" class="im-input" type="text" maxlength="120" placeholder="Ejemplo: Campo obligatorio" />
+      </div>
+
+      <div class="im-field">
+        <label>Color</label>
+        <div class="im-radio-group">
+          <label><input type="radio" name="im-color" value="verde" checked /> Verde</label>
+          <label><input type="radio" name="im-color" value="rojo" /> Rojo</label>
+          <label><input type="radio" name="im-color" value="amarillo" /> Amarillo</label>
+        </div>
+      </div>
+
+      <div class="im-field">
+        <label>Tipo de selector</label>
+        <div class="im-radio-group">
+          <label><input type="radio" name="im-strategy" value="querySelector" checked /> querySelector</label>
+          <label><input type="radio" name="im-strategy" value="idClass" /> id + clase</label>
+        </div>
+      </div>
+
+      <div class="im-actions">
+        <button class="im-btn" data-action="toggle-visibility" type="button"></button>
+        <button class="im-btn" data-action="cancel" type="button">Cancelar</button>
+        <button class="im-btn im-btn-primary" data-action="confirm" type="button">Confirmar</button>
+      </div>
+    `;
+
+    backdrop.appendChild(modal);
+    document.documentElement.appendChild(backdrop);
+
+    const textInput = modal.querySelector("#im-text");
+    const toggleBtn = modal.querySelector('[data-action="toggle-visibility"]');
+    const cancelBtn = modal.querySelector('[data-action="cancel"]');
+    const confirmBtn = modal.querySelector('[data-action="confirm"]');
+
+    refreshToggleText(toggleBtn);
+    textInput.focus();
+
+    cancelBtn.addEventListener("click", () => {
+      backdrop.remove();
     });
-    
-    colorOptions.appendChild(colorOption);
-  });
-  
-  // Botones
-  const buttons = document.createElement('div');
-  buttons.style.display = 'flex';
-  buttons.style.justifyContent = 'space-between';
-  buttons.style.marginTop = '10px';
-  
-  const cancelButton = document.createElement('button');
-  cancelButton.textContent = 'Cancelar';
-  cancelButton.style.padding = '8px 16px';
-  cancelButton.style.cursor = 'pointer';
-  
-  const saveButton = document.createElement('button');
-  saveButton.textContent = 'Guardar';
-  saveButton.style.padding = '8px 16px';
-  saveButton.style.cursor = 'pointer';
-  saveButton.style.backgroundColor = '#007bff';
-  saveButton.style.color = 'white';
-  saveButton.style.border = 'none';
-  saveButton.style.borderRadius = '3px';
-  
-  // Evento de guardar
-  saveButton.addEventListener('click', function() {
-    if (textInput.value.trim() && selectedColor) {
-      // Usar el ID o clase del input como identificador
-      let inputId = inputElement.id || '';
-      if (!inputId) {
-        const classes = inputElement.className;
-        if (classes) {
-          inputId = classes.split(' ')[0];
+
+    toggleBtn.addEventListener("click", async () => {
+      markersVisible = !markersVisible;
+      await chrome.storage.local.set({ [VISIBLE_KEY]: markersVisible });
+      refreshToggleText(toggleBtn);
+      updateOverlaysVisibility();
+    });
+
+    confirmBtn.addEventListener("click", async () => {
+      const text = textInput.value.trim();
+      const color = modal.querySelector('input[name="im-color"]:checked')?.value;
+      const selectorStrategy = modal.querySelector('input[name="im-strategy"]:checked')?.value;
+
+      if (!color || !selectorStrategy) {
+        return;
+      }
+
+      const marker = buildMarker(element, { text, color, selectorStrategy });
+      await saveMarker(marker);
+      renderMarker(marker);
+      backdrop.remove();
+    });
+  }
+
+  function refreshToggleText(button) {
+    button.textContent = markersVisible ? "Ocultar marcadores" : "Mostrar marcadores";
+  }
+
+  function buildMarker(element, config) {
+    const marker = {
+      id: crypto.randomUUID(),
+      pageUrl: PAGE_URL,
+      text: config.text,
+      color: config.color,
+      selectorStrategy: config.selectorStrategy,
+      selectorData: null,
+      createdAt: Date.now()
+    };
+
+    if (config.selectorStrategy === "querySelector") {
+      marker.selectorData = { value: getUniqueSelector(element) };
+    } else {
+      marker.selectorData = getIdClassData(element);
+    }
+
+    return marker;
+  }
+
+  function getIdClassData(element) {
+    const classList = Array.from(element.classList || []);
+    const data = {
+      id: element.id || null,
+      classes: classList,
+      tagName: element.tagName.toLowerCase(),
+      index: 0
+    };
+
+    const selector = buildIdClassSelector(data);
+    const matches = selector ? Array.from(document.querySelectorAll(selector)) : [];
+    data.index = Math.max(0, matches.indexOf(element));
+
+    return data;
+  }
+
+  function buildIdClassSelector(data) {
+    const tag = data.tagName || "";
+    const id = data.id ? `#${cssEscape(data.id)}` : "";
+    const classes = Array.isArray(data.classes)
+      ? data.classes.map((cls) => `.${cssEscape(cls)}`).join("")
+      : "";
+
+    if (id) {
+      return `${tag}${id}${classes}`;
+    }
+
+    if (classes) {
+      return `${tag}${classes}`;
+    }
+
+    return tag || null;
+  }
+
+  function resolveElement(marker) {
+    if (marker.selectorStrategy === "querySelector") {
+      const selector = marker.selectorData?.value;
+      if (!selector) {
+        return null;
+      }
+      try {
+        return document.querySelector(selector);
+      } catch {
+        return null;
+      }
+    }
+
+    const selector = buildIdClassSelector(marker.selectorData || {});
+    if (!selector) {
+      return null;
+    }
+
+    try {
+      const matches = Array.from(document.querySelectorAll(selector));
+      const index = marker.selectorData?.index || 0;
+      return matches[index] || matches[0] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function getUniqueSelector(element) {
+    if (!(element instanceof Element)) {
+      return "";
+    }
+
+    if (element.id) {
+      return `#${cssEscape(element.id)}`;
+    }
+
+    const segments = [];
+    let current = element;
+
+    while (current && current.nodeType === Node.ELEMENT_NODE && current !== document.documentElement) {
+      let segment = current.nodeName.toLowerCase();
+
+      if (current.classList.length) {
+        const cls = Array.from(current.classList)
+          .slice(0, 2)
+          .map((name) => `.${cssEscape(name)}`)
+          .join("");
+        segment += cls;
+      }
+
+      const parent = current.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(
+          (child) => child.nodeName.toLowerCase() === current.nodeName.toLowerCase()
+        );
+
+        if (siblings.length > 1) {
+          const index = siblings.indexOf(current) + 1;
+          segment += `:nth-of-type(${index})`;
         }
       }
-      
-      if (!inputId) {
-        inputId = Date.now().toString();
-      }
-      
-      const newContainer = {
-        inputId: inputId,
-        text: textInput.value.trim(),
-        color: selectedColor
-      };
-      
-      containers.push(newContainer);
-      saveContainers();
-      applyContainers();
-      
-      // Cerrar modal
-      modal.remove();
-    }
-  });
-  
-  // Evento de cancelar
-  cancelButton.addEventListener('click', function() {
-    modal.remove();
-  });
-  
-  // Cerrar modal al hacer clic fuera
-  modal.addEventListener('click', function(e) {
-    if (e.target === modal) {
-      modal.remove();
-    }
-  });
-  
-  buttons.appendChild(cancelButton);
-  buttons.appendChild(saveButton);
-  
-  modalContent.appendChild(title);
-  modalContent.appendChild(textInput);
-  modalContent.appendChild(colorOptions);
-  modalContent.appendChild(buttons);
-  
-  modal.appendChild(modalContent);
-  
-  document.body.appendChild(modal);
-  
-  // Enfocar el input de texto
-  textInput.focus();
-}
 
-// Mostrar lista de marcadores
-function showMarkersList() {
-  // Verificar si ya existe un modal
-  if (document.getElementById('input-marker-list-modal')) {
-    return;
+      segments.unshift(segment);
+      const selector = segments.join(" > ");
+
+      try {
+        if (document.querySelectorAll(selector).length === 1) {
+          return selector;
+        }
+      } catch {
+        // Si el selector temporal es inválido, continúa con un selector más alto en el árbol.
+      }
+
+      current = current.parentElement;
+    }
+
+    return segments.join(" > ");
   }
-  
-  // Crear modal
-  const modal = document.createElement('div');
-  modal.id = 'input-marker-list-modal';
-  modal.style.position = 'fixed';
-  modal.style.top = '0';
-  modal.style.left = '0';
-  modal.style.width = '100%';
-  modal.style.height = '100%';
-  modal.style.backgroundColor = 'rgba(0,0,0,0.5)';
-  modal.style.display = 'flex';
-  modal.style.justifyContent = 'center';
-  modal.style.alignItems = 'center';
-  modal.style.zIndex = '9999';
-  
-  // Crear contenido del modal
-  const modalContent = document.createElement('div');
-  modalContent.style.backgroundColor = 'white';
-  modalContent.style.padding = '20px';
-  modalContent.style.borderRadius = '5px';
-  modalContent.style.width = '500px';
-  modalContent.style.maxWidth = '90%';
-  modalContent.style.maxHeight = '80vh';
-  modalContent.style.overflowY = 'auto';
-  
-  // Título
-  const title = document.createElement('h3');
-  title.textContent = 'Lista de marcadores';
-  title.style.marginTop = '0';
-  
-  // Contenedor de lista
-  const listContainer = document.createElement('div');
-  
-  if (containers.length === 0) {
-    const noMarkers = document.createElement('p');
-    noMarkers.textContent = 'No hay marcadores guardados.';
-    listContainer.appendChild(noMarkers);
-  } else {
-    containers.forEach(container => {
-      const containerDiv = document.createElement('div');
-      containerDiv.style.border = '1px solid #eee';
-      containerDiv.style.borderRadius = '5px';
-      containerDiv.style.padding = '10px';
-      containerDiv.style.margin = '5px 0';
-      containerDiv.style.display = 'flex';
-      containerDiv.style.justifyContent = 'space-between';
-      containerDiv.style.alignItems = 'center';
-      
-      const infoDiv = document.createElement('div');
-      
-      const textP = document.createElement('p');
-      textP.textContent = `Texto: ${container.text}`;
-      textP.style.margin = '0 0 5px 0';
-      
-      const colorP = document.createElement('p');
-      colorP.textContent = `Color: ${container.color}`;
-      colorP.style.margin = '0 0 5px 0';
-      
-      const idP = document.createElement('p');
-      idP.textContent = `ID/Clase: ${container.inputId}`;
-      idP.style.margin = '0';
-      
-      infoDiv.appendChild(textP);
-      infoDiv.appendChild(colorP);
-      infoDiv.appendChild(idP);
-      
-      const deleteBtn = document.createElement('button');
-      deleteBtn.textContent = 'Eliminar';
-      deleteBtn.style.padding = '5px 10px';
-      deleteBtn.style.cursor = 'pointer';
-      deleteBtn.style.backgroundColor = '#dc3545';
-      deleteBtn.style.color = 'white';
-      deleteBtn.style.border = 'none';
-      deleteBtn.style.borderRadius = '3px';
-      
-      deleteBtn.addEventListener('click', function() {
-        removeContainer(container.inputId, container.text);
-        containerDiv.remove();
-      });
-      
-      containerDiv.appendChild(infoDiv);
-      containerDiv.appendChild(deleteBtn);
-      
-      listContainer.appendChild(containerDiv);
+
+  async function saveMarker(marker) {
+    pageMarkers.push(marker);
+    const storage = await chrome.storage.local.get(STORAGE_KEY);
+    const markersByPage = storage[STORAGE_KEY] || {};
+    markersByPage[PAGE_URL] = pageMarkers;
+    await chrome.storage.local.set({ [STORAGE_KEY]: markersByPage });
+  }
+
+  async function deleteMarker(markerId) {
+    const existing = pageMarkers.length;
+    pageMarkers = pageMarkers.filter((marker) => marker.id !== markerId);
+    if (pageMarkers.length === existing) {
+      return false;
+    }
+
+    const storage = await chrome.storage.local.get(STORAGE_KEY);
+    const markersByPage = storage[STORAGE_KEY] || {};
+    markersByPage[PAGE_URL] = pageMarkers;
+    await chrome.storage.local.set({ [STORAGE_KEY]: markersByPage });
+
+    const overlay = overlays.get(markerId);
+    if (overlay) {
+      overlay.remove();
+      overlays.delete(markerId);
+    }
+
+    unbindOverlayHover(markerId);
+
+    return true;
+  }
+
+  function renderAllMarkers() {
+    clearAllOverlays();
+    pageMarkers.forEach((marker) => renderMarker(marker));
+    updateOverlaysVisibility();
+  }
+
+  function clearAllOverlays() {
+    overlays.forEach((node) => node.remove());
+    overlays.clear();
+    overlayHoverBindings.forEach((_, markerId) => {
+      unbindOverlayHover(markerId);
     });
   }
-  
-  // Botón de cerrar
-  const closeButton = document.createElement('button');
-  closeButton.textContent = 'Cerrar';
-  closeButton.style.marginTop = '15px';
-  closeButton.style.padding = '8px 16px';
-  closeButton.style.cursor = 'pointer';
-  closeButton.style.backgroundColor = '#6c757d';
-  closeButton.style.color = 'white';
-  closeButton.style.border = 'none';
-  closeButton.style.borderRadius = '3px';
-  
-  closeButton.addEventListener('click', function() {
-    modal.remove();
-  });
-  
-  // Cerrar modal al hacer clic fuera
-  modal.addEventListener('click', function(e) {
-    if (e.target === modal) {
-      modal.remove();
-    }
-  });
-  
-  modalContent.appendChild(title);
-  modalContent.appendChild(listContainer);
-  modalContent.appendChild(closeButton);
-  
-  modal.appendChild(modalContent);
-  
-  document.body.appendChild(modal);
-}
 
-// Manejar clic derecho en inputs
-function handleContextMenu(e) {
-  // Verificar si el elemento es un input, textarea, button o a
-  const isInput = e.target.tagName === 'INPUT' || 
-                  e.target.tagName === 'TEXTAREA' || 
-                  e.target.tagName === 'BUTTON' || 
-                  e.target.tagName === 'A';
-  
-  if (isInput) {
-    e.preventDefault();
-    
-    // Crear menú contextual
-    const menu = document.createElement('div');
-    menu.id = 'input-marker-context-menu';
-    menu.style.position = 'absolute';
-    menu.style.top = e.pageY + 'px';
-    menu.style.left = e.pageX + 'px';
-    menu.style.backgroundColor = 'white';
-    menu.style.border = '1px solid #ccc';
-    menu.style.borderRadius = '3px';
-    menu.style.boxShadow = '0 2px 10px rgba(0,0,0,0.2)';
-    menu.style.zIndex = '10000';
-    menu.style.padding = '5px 0';
-    menu.style.minWidth = '150px';
-    
-    // Opción "Marcar input"
-    const markOption = document.createElement('div');
-    markOption.textContent = 'Marcar input';
-    markOption.style.padding = '8px 12px';
-    markOption.style.cursor = 'pointer';
-    markOption.style.userSelect = 'none';
-    
-    markOption.addEventListener('click', function() {
-      menu.remove();
-      showModal(e.target);
+  function renderMarker(marker) {
+    const element = resolveElement(marker);
+    if (!element) {
+      return;
+    }
+
+    const root = getOverlayRoot();
+    const wrap = document.createElement("div");
+    wrap.className = "im-marker-wrap";
+    wrap.dataset.markerId = marker.id;
+
+    const border = document.createElement("div");
+    border.className = "im-marker-border";
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "im-marker-delete-btn";
+    deleteBtn.setAttribute("aria-label", "Eliminar marcador");
+    deleteBtn.title = "Eliminar marcador";
+    deleteBtn.textContent = "X";
+
+    deleteBtn.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      await deleteMarker(marker.id);
     });
-    
-    markOption.addEventListener('mouseover', function() {
-      this.style.backgroundColor = '#f0f0f0';
-    });
-    
-    markOption.addEventListener('mouseout', function() {
-      this.style.backgroundColor = 'white';
-    });
-    
-    // Opción "Mostrar/ocultar marcadores"
-    const toggleOption = document.createElement('div');
-    toggleOption.textContent = markersVisible ? 'Ocultar marcadores' : 'Mostrar marcadores';
-    toggleOption.style.padding = '8px 12px';
-    toggleOption.style.cursor = 'pointer';
-    toggleOption.style.userSelect = 'none';
-    
-    toggleOption.addEventListener('click', function() {
-      markersVisible = !markersVisible;
-      saveContainers();
-      applyContainers();
-      menu.remove();
-    });
-    
-    toggleOption.addEventListener('mouseover', function() {
-      this.style.backgroundColor = '#f0f0f0';
-    });
-    
-    toggleOption.addEventListener('mouseout', function() {
-      this.style.backgroundColor = 'white';
-    });
-    
-    // Opción "Lista de marcadores"
-    const listOption = document.createElement('div');
-    listOption.textContent = 'Lista de marcadores';
-    listOption.style.padding = '8px 12px';
-    listOption.style.cursor = 'pointer';
-    listOption.style.userSelect = 'none';
-    
-    listOption.addEventListener('click', function() {
-      menu.remove();
-      showMarkersList();
-    });
-    
-    listOption.addEventListener('mouseover', function() {
-      this.style.backgroundColor = '#f0f0f0';
-    });
-    
-    listOption.addEventListener('mouseout', function() {
-      this.style.backgroundColor = 'white';
-    });
-    
-    menu.appendChild(markOption);
-    menu.appendChild(toggleOption);
-    menu.appendChild(listOption);
-    
-    // Añadir menú al documento
-    document.body.appendChild(menu);
-    
-    // Eliminar menú al hacer clic en cualquier parte
-    const closeMenu = function() {
-      if (document.getElementById('input-marker-context-menu')) {
-        document.getElementById('input-marker-context-menu').remove();
-      }
-      document.removeEventListener('click', closeMenu);
+
+    const label = document.createElement("div");
+    label.className = "im-marker-label";
+    label.textContent = marker.text || "";
+
+    const color = MARKER_COLORS[marker.color] || "#16a34a";
+    border.style.borderColor = color;
+    label.style.borderColor = color;
+
+    border.appendChild(deleteBtn);
+    wrap.appendChild(border);
+    wrap.appendChild(label);
+    root.appendChild(wrap);
+
+    overlays.set(marker.id, wrap);
+    bindOverlayHover(marker.id, element, wrap);
+    refreshOverlayPosition(marker, wrap, element);
+  }
+
+  function bindOverlayHover(markerId, element, wrap) {
+    unbindOverlayHover(markerId);
+
+    const onEnter = () => {
+      wrap.classList.add("im-show-delete");
     };
-    
-    document.addEventListener('click', closeMenu);
+
+    const onLeave = (event) => {
+      const relatedTarget = event.relatedTarget;
+      if (relatedTarget instanceof Element && wrap.contains(relatedTarget)) {
+        return;
+      }
+      wrap.classList.remove("im-show-delete");
+    };
+
+    element.addEventListener("mouseenter", onEnter);
+    element.addEventListener("mouseleave", onLeave);
+    overlayHoverBindings.set(markerId, { element, onEnter, onLeave });
   }
-}
 
-// Inicializar extensión
-function init() {
-  // Cargar contenedores existentes
-  loadContainers();
-  
-  // Añadir listener para menú contextual
-  document.addEventListener('contextmenu', handleContextMenu);
-  
-  // Añadir estilos
-  const style = document.createElement('style');
-  style.textContent = `
-    .input-marker-container {
-      position: fixed;
-      display: contents;
-      width: 100%;
-      z-index: 9999;
+  function unbindOverlayHover(markerId) {
+    const binding = overlayHoverBindings.get(markerId);
+    if (!binding) {
+      return;
     }
-    
-    .color-option.selected {
-      border: 3px solid #007bff!important;
-      box-shadow: 0 0 5px rgba(0,123,255,0.5);
-    }
-  `;
-  document.head.appendChild(style);
-}
 
-// Iniciar cuando se cargue el documento
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
-}
+    binding.element.removeEventListener("mouseenter", binding.onEnter);
+    binding.element.removeEventListener("mouseleave", binding.onLeave);
+    overlayHoverBindings.delete(markerId);
+  }
+
+  function refreshAllOverlays() {
+    overlays.forEach((wrap, markerId) => {
+      const marker = pageMarkers.find((item) => item.id === markerId);
+      if (!marker) {
+        return;
+      }
+
+      const element = resolveElement(marker);
+      if (!element) {
+        wrap.style.display = "none";
+        return;
+      }
+
+      wrap.style.display = "block";
+      refreshOverlayPosition(marker, wrap, element);
+    });
+  }
+
+  function refreshOverlayPosition(marker, wrap, element) {
+    const rect = element.getBoundingClientRect();
+    const scrollLeft = window.scrollX;
+    const scrollTop = window.scrollY;
+
+    wrap.style.left = `${Math.max(0, rect.left + scrollLeft - 4)}px`;
+    wrap.style.top = `${Math.max(0, rect.top + scrollTop - 4)}px`;
+    wrap.style.width = `${Math.max(8, rect.width + 8)}px`;
+    wrap.style.height = `${Math.max(8, rect.height + 8)}px`;
+
+    const label = wrap.querySelector(".im-marker-label");
+    label.classList.remove("im-label-top", "im-label-bottom");
+
+    const elementCenterY = rect.top + rect.height / 2;
+    if (elementCenterY > window.innerHeight / 2) {
+      label.classList.add("im-label-top");
+    } else {
+      label.classList.add("im-label-bottom");
+    }
+  }
+
+  function updateOverlaysVisibility() {
+    const root = getOverlayRoot();
+    root.style.display = markersVisible ? "block" : "none";
+  }
+
+  function cssEscape(value) {
+    if (window.CSS && typeof window.CSS.escape === "function") {
+      return window.CSS.escape(value);
+    }
+
+    return String(value).replace(/([^a-zA-Z0-9_-])/g, "\\$1");
+  }
+})();

@@ -1,23 +1,21 @@
 {
-  "manifest_version": 2,
-  "name": "Input marker",
-  "version": "1.0",
-  "description": "Marca inputs con colores personalizados",
-  "permissions": [
-    "storage",
-    "contextMenus"
-  ],
+  "manifest_version": 3,
+  "name": "Input Marker",
+  "description": "Marca inputs, botones, divs y enlaces con colores y texto persistente.",
+  "version": "1.0.0",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_title": "Input Marker",
+    "default_popup": "popup.html"
+  },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],
-      "css": ["styles.css"]
+      "run_at": "document_idle"
     }
   ],
-  "browser_action": {
-    "default_popup": "popup.html",
-    "default_title": "Input marker"
-  },
   "icons": {
     "16": "icon.png",
     "48": "icon.png",

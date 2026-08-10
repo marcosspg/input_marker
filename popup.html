@@ -1,56 +1,39 @@
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {
-      width: 300px;
-      padding: 10px;
-      font-family: Arial, sans-serif;
-    }
-    
-    h3 {
-      margin-top: 0;
-      margin-bottom: 15px;
-      color: #333;
-    }
-    
-    .instructions {
-      margin-bottom: 15px;
-      font-size: 14px;
-      color: #666;
-    }
-    
-    .features {
-      margin-top: 15px;
-    }
-    
-    .features ul {
-      padding-left: 20px;
-      margin: 10px 0;
-    }
-    
-    .features li {
-      margin-bottom: 5px;
-      font-size: 13px;
-    }
-  </style>
-</head>
-<body>
-  <h3>Input marker</h3>
-  
-  <div class="instructions">
-    <p>Haz clic derecho en un input para marcarlo.</p>
-  </div>
-  
-  <div class="features">
-    <p>Características:</p>
-    <ul>
-      <li>Selecciona texto corto</li>
-      <li>Elige entre 3 colores</li>
-      <li>Contenedores persistentes</li>
-      <li>Botón de cierre</li>
-    </ul>
-  </div>
-</body>
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Input Marker</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <h1>Input Marker</h1>
+      <button id="selectElementBtn" class="primary">Seleccionar elemento</button>
+      <button id="listMarkersBtn">Listar marcadores de la página actual</button>
+      <p id="status" aria-live="polite"></p>
+    </main>
+
+    <dialog id="markersDialog">
+      <form method="dialog" class="dialog-content">
+        <h2>Marcadores de la página</h2>
+        <div id="markersList" class="markers-list"></div>
+        <menu>
+          <button id="closeDialogBtn" value="cancel">Cerrar</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <template id="markerItemTemplate">
+      <article class="marker-item">
+        <div class="marker-line"><strong>Texto:</strong> <span data-field="text"></span></div>
+        <div class="marker-line"><strong>Color:</strong> <span data-field="color"></span></div>
+        <div class="marker-line"><strong>Tipo selector:</strong> <span data-field="type"></span></div>
+        <div class="marker-line"><strong>Selector:</strong> <code data-field="selector"></code></div>
+        <button data-action="delete">Eliminar marcador</button>
+      </article>
+    </template>
+
+    <script src="popup.js"></script>
+  </body>
 </html>
