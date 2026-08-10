@@ -4,6 +4,7 @@
   const ALLOWED_SELECTOR = "input, button, div, a";
   const HOVER_CLASS = "im-hover-highlight";
   const OVERLAY_ROOT_ID = "im-overlay-root";
+  const RECONCILE_INTERVAL_MS = 2000;
   const PAGE_URL = `${location.origin}${location.pathname}${location.search}`;
 
   const MARKER_COLORS = {
@@ -57,6 +58,7 @@
     pageMarkers = markersByPage[PAGE_URL] || [];
     markersVisible = storage[VISIBLE_KEY] !== false;
     renderAllMarkers();
+    window.setInterval(reconcileMarkers, RECONCILE_INTERVAL_MS);
   }
 
   function injectStyles() {
@@ -601,8 +603,7 @@
   }
 
   function renderAllMarkers() {
-    clearAllOverlays();
-    pageMarkers.forEach((marker) => renderMarker(marker));
+    reconcileMarkers({ forceRebuild: true });
     updateOverlaysVisibility();
   }
 
@@ -614,8 +615,8 @@
     });
   }
 
-  function renderMarker(marker) {
-    const element = resolveElement(marker);
+  function renderMarker(marker, resolvedElement = null) {
+    const element = resolvedElement || resolveElement(marker);
     if (!element) {
       return;
     }
@@ -691,20 +692,50 @@
   }
 
   function refreshAllOverlays() {
+    reconcileMarkers();
+  }
+
+  function reconcileMarkers(options = {}) {
+    const { forceRebuild = false } = options;
+
+    if (forceRebuild) {
+      clearAllOverlays();
+    }
+
+    const markerIds = new Set(pageMarkers.map((marker) => marker.id));
     overlays.forEach((wrap, markerId) => {
-      const marker = pageMarkers.find((item) => item.id === markerId);
-      if (!marker) {
-        return;
+      if (!markerIds.has(markerId)) {
+        wrap.remove();
+        overlays.delete(markerId);
+        unbindOverlayHover(markerId);
       }
+    });
 
+    pageMarkers.forEach((marker) => {
       const element = resolveElement(marker);
+      const existingOverlay = overlays.get(marker.id);
+
       if (!element) {
-        wrap.style.display = "none";
+        if (existingOverlay) {
+          existingOverlay.remove();
+          overlays.delete(marker.id);
+          unbindOverlayHover(marker.id);
+        }
         return;
       }
 
-      wrap.style.display = "block";
-      refreshOverlayPosition(marker, wrap, element);
+      if (!existingOverlay) {
+        renderMarker(marker, element);
+        return;
+      }
+
+      const hoverBinding = overlayHoverBindings.get(marker.id);
+      if (!hoverBinding || hoverBinding.element !== element) {
+        bindOverlayHover(marker.id, element, existingOverlay);
+      }
+
+      existingOverlay.style.display = "block";
+      refreshOverlayPosition(marker, existingOverlay, element);
     });
   }
 
